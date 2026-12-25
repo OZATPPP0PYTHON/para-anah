@@ -16,7 +16,7 @@ p{position:fixed;left:0;right:0;margin:0;text-align:center;font:italic 14px Geor
 </head>
 <body>
 <canvas id="tela"></canvas>
-<p id="dica">arraste para girar · pinça ou toque duplo para aproximar</p>
+<p id="dica"></p>
 <noscript><p>Abra este link no Safari ou no Chrome.</p></noscript>
 <script>
 "use strict";
@@ -79,6 +79,9 @@ layout(location=2) in vec3 cor;
 layout(location=3) in vec4 misc;   // tamanho, alfa, tipo, peso
 layout(location=4) in vec4 ret;
 layout(location=5) in float larg;
+layout(location=6) in vec3 origem;
+layout(location=7) in vec3 plano;   // atraso, duracao, petala
+uniform float m;                    // segundos desde o inicio da montagem
 uniform float t,giro,inclina,aspecto,ganho;
 uniform vec3 visao;                // zoom, deslocamento x e y
 out vec2 uv; out vec4 tinta;
@@ -100,6 +103,24 @@ void main(){
     p.z+=h*h*0.050*sin(t*0.47+1.3);
     brilho=1.0+0.22*pow(max(sin(t*0.8+p.y*2.6+p.x*1.9),0.0),8.0);
   }
+  float visivel=1.0;
+  if(tipo<1.5){
+    if(plano.z>0.5){                       // o sino desabrocha
+      float a=1.0-pow(1.0-clamp((m-3.4)/2.6,0.0,1.0),3.0);
+      vec3 topo=vec3(0.15,1.05,0.0), eixo=vec3(0.0,-0.788,0.616);
+      vec3 d=p-topo; vec3 longo=eixo*dot(d,eixo);
+      p=topo+longo+(d-longo)*mix(1.0-0.55*clamp(peso,0.0,1.0),1.0,a);
+    }
+    float x=clamp((m-plano.x)/plano.y,0.0,1.0);
+    float e=1.0-pow(1.0-x,3.0);            // ease-out cubico
+    vec3 solto=origem+0.22*vec3(sin(m*0.9+origem.y*3.0),cos(m*0.7+origem.x*2.0),sin(m*0.8+origem.z*4.0));
+    vec3 curva=vec3(-origem.z,0.0,origem.x)*0.45*sin(3.14159*e)*(1.0-e);
+    p=mix(solto,p,e)+curva;
+    float flutua=step(fract(origem.x*17.31+origem.y*5.7),0.07);   // alguns ja pairam no escuro
+    visivel=mix(smoothstep(0.0,0.3,x),1.0,flutua*mix(0.45*smoothstep(0.0,0.8,m),1.0,e));
+  }else{
+    visivel=smoothstep(0.0,1.2,m);
+  }
   float cg=cos(giro),sg=sin(giro),ci=cos(inclina),si=sin(inclina);
   if(tipo<1.5) p=vec3(cg*p.x+sg*p.z,p.y,-sg*p.x+cg*p.z);
   p=vec3(p.x,ci*p.y-si*p.z,si*p.y+ci*p.z);
@@ -111,7 +132,7 @@ void main(){
   gl_Position=vec4((ndc*visao.x+visao.yz)*z,0.0,z);
   if(z<0.5) gl_Position=vec4(2.0,2.0,0.0,1.0);
   uv=ret.xy+ret.zw*vec2(canto.x+0.5,0.5-canto.y);
-  tinta=vec4(cor*brilho*mix(0.26,1.15,perto),alfa*ganho);
+  tinta=vec4(cor*brilho*mix(0.26,1.15,perto),alfa*ganho*visivel);
 }`;
 const FS=`
 uniform sampler2D atlas; uniform float escala;
@@ -146,10 +167,28 @@ const prog=programa(VS,FS), blur=programa(VS_TELA,FS_BLUR), final_=programa(VS_T
 const atlas=criarAtlas();
 const bin=Uint8Array.from(atob(B64),ch=>ch.charCodeAt(0));
 const num=new Int16Array(bin.buffer,0,N*10), tok=new Uint8Array(bin.buffer,N*20,N);
-const inst=new Float32Array(N*15);
+const inst=new Float32Array(N*21);
+// ordem: caule e folhas, centro amarelo, pétalas (da base às pontas) e frases grandes
+const DESTAQUES=FRASES.length+4;
+let semente=12345;
+const acaso=()=>(semente=(semente*16807)%2147483647)/2147483647;
 for(let i=0;i<N;i++){
-  for(let k=0;k<10;k++) inst[i*15+k]=num[i*10+k]/4000;
-  inst.set(atlas.ret[tok[i]],i*15+10);
+  const o=i*21;
+  for(let k=0;k<10;k++) inst[o+k]=num[i*10+k]/4000;
+  inst.set(atlas.ret[tok[i]],o+10);
+  const y=inst[o+1], red=inst[o+3], green=inst[o+4], blue=inst[o+5], tipo=inst[o+8], peso=inst[o+9];
+  let atraso=0, dur=1, petala=0;
+  if(tipo<1.5){
+    const centro=tipo>.5&&red>.55&&green>.7&&blue<.55;
+    const verde=green>red&&green>blue;
+    if(i<DESTAQUES){atraso=4.1+acaso()*.5;dur=1.3;petala=1}
+    else if(centro){atraso=2.1+peso*.5+acaso()*.3;dur=1.1}
+    else if(tipo<.5||verde){atraso=.5+Math.max(0,Math.min(1,(y+2.45)/4))*1.1+acaso()*.35;dur=1.4}
+    else{atraso=2.6+peso*1.1+acaso()*.35;dur=1.5;petala=1}
+  }
+  // origem: espalhados no espaço, a maioria abaixo da flor
+  const ang=acaso()*6.2832, raio=.6+acaso()*3.2;
+  inst.set([Math.cos(ang)*raio, -4.2+acaso()*acaso()*7, Math.sin(ang)*raio*.7, atraso, dur, petala],o+15);
 }
 const vao=gl.createVertexArray();gl.bindVertexArray(vao);
 gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
@@ -157,8 +196,8 @@ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-.5,-.5,.5,-.5,-.5,.5,.5,.5]),gl
 gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER,inst,gl.STATIC_DRAW);
-for(const [loc,n,ini] of [[1,3,0],[2,3,3],[3,4,6],[4,4,10],[5,1,14]]){
-  gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,n,gl.FLOAT,false,60,ini*4);gl.vertexAttribDivisor(loc,1);
+for(const [loc,n,ini] of [[1,3,0],[2,3,3],[3,4,6],[4,4,10],[5,1,14],[6,3,15],[7,3,18]]){
+  gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,n,gl.FLOAT,false,84,ini*4);gl.vertexAttribDivisor(loc,1);
 }
 const vazio=gl.createVertexArray();
 
@@ -204,6 +243,7 @@ function zoomEm(novo,p){          // aproxima mantendo o ponto p parado
 }
 canvas.addEventListener("pointerdown",e=>{
   canvas.setPointerCapture(e.pointerId);
+  clearTimeout(espera);
   if(!dedos.size){moveu=0;multi=false}else multi=true;
   dedos.set(e.pointerId,[e.clientX,e.clientY]);vel=0;
 });
@@ -229,14 +269,13 @@ function soltar(e){
   if(e.type==="pointerup"&&!multi&&moveu<12){
     const agora=performance.now();
     if(agora-ultimoToque<320){zoomEm(zoomAlvo>1.3?1:2.6,ndc(e.clientX,e.clientY));ultimoToque=0}
-    else ultimoToque=agora;
+    else{ultimoToque=agora;espera=setTimeout(reiniciar,340)}
   }
 }
 canvas.addEventListener("pointerup",soltar);
 canvas.addEventListener("pointercancel",soltar);
 canvas.addEventListener("wheel",e=>{e.preventDefault();zoomEm(zoomAlvo*Math.exp(-e.deltaY*.0012),ndc(e.clientX,e.clientY))},{passive:false});
 document.addEventListener("gesturestart",e=>e.preventDefault());
-setTimeout(()=>dica.style.opacity=0,7000);
 canvas.addEventListener("webglcontextlost",e=>e.preventDefault());
 canvas.addEventListener("webglcontextrestored",()=>location.reload());
 
@@ -246,11 +285,20 @@ function borrar(origem,destino,px,py){
   gl.bindTexture(gl.TEXTURE_2D,origem.tex);gl.uniform2f(blur.u.passo,px,py);
   gl.drawArrays(gl.TRIANGLES,0,3);
 }
-let t=0,antes=performance.now(),quadros=0,soma=0;
+let t=0,m=0,antes=performance.now(),quadros=0,soma=0,espera=0,relogioDica=[];
+function mostrarDica(){
+  relogioDica.forEach(clearTimeout);
+  dica.textContent="arraste para girar · pinça ou toque duplo para aproximar · toque para montar de novo";
+  dica.style.opacity=0;
+  relogioDica=[setTimeout(()=>dica.style.opacity=1,6000),setTimeout(()=>dica.style.opacity=0,13000)];
+}
+function reiniciar(){m=0;zoomAlvo=1;panAlvo=[0,0];yaw=0;pitch=0;vel=0;mostrarDica()}
+addEventListener("keydown",e=>{if((e.key==="r"||e.key==="R")&&!e.repeat) reiniciar()});
+mostrarDica();
 function quadro(agora){
-  const real=(agora-antes)/1000, dt=Math.min(real,.05);antes=agora;t+=dt;
+  const real=(agora-antes)/1000, dt=Math.min(real,.05);antes=agora;t+=dt;m+=dt;
   // se o aparelho engasgar, reduz resolucao e depois densidade
-  if(real<.5){soma+=real;quadros++}
+  if(real<.5&&m>7){soma+=real;quadros++}
   if(quadros>=90){
     if(soma/quadros>1/50){
       if(qualidade>1.2) qualidade=Math.max(1.2,qualidade-.4); else densidade=Math.max(.5,densidade-.12);
@@ -274,6 +322,7 @@ function quadro(agora){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texAtlas);
   const u=prog.u;
   gl.uniform1f(u.t,t);
+  gl.uniform1f(u.m,m);
   gl.uniform1f(u.giro,yaw+.42*Math.sin(t*.17));
   gl.uniform1f(u.inclina,pitch+.04*Math.sin(t*.23));
   gl.uniform1f(u.aspecto,asp);
